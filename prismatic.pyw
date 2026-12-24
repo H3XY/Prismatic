@@ -26,13 +26,15 @@ import chroma_effects as ce
 import engine as en
 import tray
 from backend_dynlight import DynamicLightingBackend
+from backend_openrgb import OpenRGBBackend
 from backend_razer import RazerBackend
 from backend_razer_usb import RazerUsbBackend
 
 APP_NAME = "Prismatic"
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 REPO_URL = "https://github.com/H3XY/Prismatic"
-LINKS = {"repo": REPO_URL, "issues": REPO_URL + "/issues", "releases": REPO_URL + "/releases"}
+LINKS = {"repo": REPO_URL, "issues": REPO_URL + "/issues", "releases": REPO_URL + "/releases",
+         "openrgb": "https://openrgb.org/releases.html"}
 
 FROZEN = getattr(sys, "frozen", False)  # running as the PyInstaller .exe
 BASE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -157,7 +159,7 @@ class Api:
             "devices": [{
                 "id": d.id, "name": d.name, "kind": d.kind, "brand": d.brand, "source": d.source,
                 "enabled": s["device_enabled"].get(d.id, True), "own": d.id in s["overrides"],
-                "available": d.available, "leds": len(d.leds),
+                "available": d.available, "leds": len(d.leds), "type": d.type_label, "zones": d.zones,
             } for d in devs],
             "profiles": dict({"all": {k: s[k] for k in en.PROFILE_KEYS}},
                              **{d.id: en.Engine.profile(s, d.id) for d in devs}),
@@ -169,6 +171,7 @@ class Api:
                 "close_to_tray": s["close_to_tray"],
                 "dynamic_lighting": s["dynamic_lighting"],
                 "usb_control": s["usb_control"],
+                "openrgb": s["openrgb"],
                 "start_with_windows": startup_enabled(),
             },
             "sources": [
@@ -176,8 +179,13 @@ class Api:
                 {"name": "Razer direct USB", "ok": self._app.razer_usb.active,
                  "standby": self._app.razer.connected and s["usb_control"],
                  "status": self._app.razer_usb.status if s["usb_control"] else "Turned off"},
+                {"name": "OpenRGB", "ok": self._app.openrgb.connected and s["openrgb"],
+                 "standby": not self._app.openrgb.connected,  # optional, so not a warning when absent
+                 "status": self._app.openrgb.status if s["openrgb"] else "Turned off",
+                 "skipped": self._app.openrgb.skipped},
                 self._dynlight_source(s, devs),
             ],
+            "layout": self._layout_key(),
             "errors": [eng.file_errors[n] for n in sorted(in_use) if n in eng.file_errors],
             "effects_dir": en.EFFECTS_DIR,
         }
@@ -199,14 +207,18 @@ class Api:
         used = [d for d in devs if d.source == name]
         if found and not used:  # only Razer devices, which go through Synapse instead
             return {"name": name, "ok": True,
-                    "status": f"{len(found)} device{'s' if len(found) != 1 else ''} found, all handled by a Razer source instead"}
+                    "status": f"{len(found)} device{'s' if len(found) != 1 else ''} found, all handled by another source instead"}
         if used:
             return {"name": name, "ok": True, "status": f"Controlling {len(used)} device{'s' if len(used) != 1 else ''}"}
         return {"name": name, "ok": False, "status": self._app.dynlight.status}
 
+    def _layout_key(self):
+        """Changes whenever a device appears, disappears or gets a different LED layout."""
+        return "|".join(sorted(f"{i}:{id(d)}" for i, d in list(self._app.engine.device_map.items())))
+
     def get_layout(self):
         devs = self._app.engine.device_map
-        sig = tuple(sorted(devs))
+        sig = self._layout_key()
         if sig != self._layout_sig:
             layout = {}
             for d in devs.values():
@@ -272,6 +284,18 @@ class Api:
         self._app.engine.set_enabled(dev_id, bool(on))
         return self._saved()
 
+    def set_zone_size(self, dev_id, zone_index, count):
+        """How many LEDs are connected to a motherboard/controller header."""
+        try:
+            used = self._app.openrgb.resize_zone(dev_id, int(zone_index), int(count))
+        except (TypeError, ValueError):
+            used = None
+        if used is not None:
+            sizes = self._app.engine.snapshot()["zone_sizes"]
+            sizes.setdefault(dev_id, {})[str(int(zone_index))] = used
+            self._app.engine.update(zone_sizes=sizes)
+        return self._saved()
+
     def set_setting(self, key, value):
         if key == "start_with_windows":
             try:
@@ -279,7 +303,7 @@ class Api:
             except OSError:
                 pass
             return self.get_state()
-        if key in ("keypress_effects", "close_to_tray", "dynamic_lighting", "usb_control"):
+        if key in ("keypress_effects", "close_to_tray", "dynamic_lighting", "usb_control", "openrgb"):
             self._app.engine.update(**{key: bool(value)})
         return self._saved()
 
@@ -376,7 +400,9 @@ class App:
         self.razer = RazerBackend(APP_NAME)
         self.dynlight = DynamicLightingBackend()
         self.razer_usb = RazerUsbBackend()
-        self.engine = en.Engine(en.load_settings(), self.razer, self.dynlight, self.razer_usb)
+        settings = en.load_settings()
+        self.openrgb = OpenRGBBackend(APP_NAME, settings["zone_sizes"])
+        self.engine = en.Engine(settings, self.razer, self.dynlight, self.razer_usb, self.openrgb)
         self.buttons = buttons.ButtonManager(lambda: self.engine.snapshot()["buttons"])
         self.api = Api(self)
         self.quitting = False
@@ -391,6 +417,7 @@ class App:
         self.razer.start()
         self.dynlight.start()
         self.razer_usb.start()
+        self.openrgb.start()
         self.engine.start()
         self.buttons.start()
         self.tray_ok = self.tray.start()
@@ -404,6 +431,7 @@ class App:
         self.razer.stop()
         self.dynlight.stop()
         self.razer_usb.stop()
+        self.openrgb.stop()
         self.buttons.stop()
 
     def show(self):

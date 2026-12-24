@@ -28,6 +28,11 @@ DESK = {
 }
 
 
+def inner_frame(i):
+    """Box for the i-th motherboard / RAM / cooler / ... : rows of four below the desk."""
+    return (i % 4 * 9.0, 9.0 + i // 4 * 5.0, 7.5, 3.5)
+
+
 def grid(rows, cols, x0, y0, w, h, keys=False):
     out = []
     for r in range(rows):
@@ -59,7 +64,9 @@ class Device:
         self.id, self.kind, self.name, self.brand, self.source = id, kind, name, brand, source
         self.leds = leds
         self.label = name  # kept for older code paths
-        self.vendor_id = None
+        self.vendor_id = self.product_id = None
+        self.type_label = ""  # e.g. "Motherboard", when the brand alone doesn't say it
+        self.zones = []       # LED headers whose size the user sets (OpenRGB devices)
 
     @property
     def available(self):

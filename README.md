@@ -22,8 +22,12 @@ from other brands through Windows Dynamic Lighting, and play your old
     Synapse isn't installed or running — in the background too.
   - **Logitech, Corsair, SteelSeries, HyperX, ASUS and more** through Windows 11
     **Dynamic Lighting**, for any device that supports it.
+  - **Motherboards, RAM, graphics cards, coolers, case fans, LED strips** and
+    hundreds of other devices through [OpenRGB](https://openrgb.org), a free app
+    that runs alongside Prismatic. Works in the background.
   - A device is only ever controlled one way: Razer devices use Synapse when
-    it's available, then direct USB, then Dynamic Lighting.
+    it's available, then direct USB; everything else uses OpenRGB when it's
+    running, then Dynamic Lighting.
 - **Built-in effects:** Static, Breathing, Duo Pulse, Spectrum Cycle, Rainbow
   Wave, Gradient Wave, Starlight, Off — with colors, brightness and speed.
 - **Plays Chroma Studio exports (`.ChromaEffects`)**, including layered effects
@@ -97,6 +101,23 @@ with special permission). So non-Razer devices follow Prismatic while its
 window is active, and Windows takes them back otherwise; the app shows these
 devices as *Paused* meanwhile. Razer devices aren't affected — they're
 controlled through Synapse in the background.
+
+## Motherboard, RAM, GPU, fans and more (OpenRGB)
+
+1. Install [OpenRGB](https://openrgb.org/releases.html) and start it. RAM and
+   some motherboards need extra access: OpenRGB's site explains the
+   [PawnIO](https://pawnio.eu) driver and running as administrator.
+2. In OpenRGB, start the **SDK server** (default port 6742).
+3. Your devices appear in Prismatic within a few seconds.
+4. **Fans and strips on motherboard headers:** open the motherboard in Prismatic
+   and set the number of LEDs under **LED headers**. Headers can't report what's
+   plugged in, so they stay dark until you do.
+
+Close other lighting software (Armoury Crate, iCUE, NZXT CAM, …) first, or the
+lights will flicker. Devices that only offer built-in effects, with no live
+control, are listed under *Settings → Device sources* and left alone, because
+sending them constant updates could wear out their memory. Prismatic only talks
+to an OpenRGB running on the same PC.
 
 ## Troubleshooting
 
@@ -179,6 +200,8 @@ same way, so you can download a test build from the run's artifacts.
   (`CHROMA_CUSTOM2` frames, heartbeat), with device names from Windows.
 - `backend_razer_usb.py` — supported Razer devices directly over USB (HID
   feature reports, per-model LED layouts), used when Synapse isn't available.
+- `backend_openrgb.py` — everything OpenRGB supports, through its SDK server on
+  this PC (protocol version 4, written from the published description).
 - `backend_dynlight.py` — any brand via Windows Dynamic Lighting (LampArray),
   using each lamp's real position and key mapping.
 - `chroma_effects.py` — the `.ChromaEffects` reader (a zip holding one XML

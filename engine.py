@@ -45,6 +45,8 @@ DEFAULTS = {
     "tray_hint_shown": False,
     "dynamic_lighting": True,
     "usb_control": True,  # control Razer devices directly when Synapse isn't available
+    "openrgb": True,  # motherboard, RAM, GPU, coolers, ... through OpenRGB when it's running
+    "zone_sizes": {},  # OpenRGB device id -> {zone index: number of LEDs on that header}
     "buttons": {},  # trigger id (mouse_x1/x2, f13-f24) -> action (see buttons.py)
 }
 
@@ -102,6 +104,8 @@ def load_settings():
                 p["effect"] = s["effect"]
             overrides[dev_id] = p
     s["overrides"] = overrides
+    s["zone_sizes"] = {str(d): {str(z): int(n) for z, n in zs.items() if isinstance(n, int) and 0 <= n <= 2000}
+                       for d, zs in (s.get("zone_sizes") or {}).items() if isinstance(zs, dict)}
     s["buttons"] = {t: buttons.clean_action(act) for t, act in (s.get("buttons") or {}).items()
                     if t in buttons.TRIGGER_IDS}
     return s
@@ -120,10 +124,10 @@ def save_settings(s):
 
 # ---------------------------------------------------------------- engine
 class Engine(threading.Thread):
-    def __init__(self, settings, razer, dynlight, razer_usb):
+    def __init__(self, settings, razer, dynlight, razer_usb, openrgb):
         super().__init__(daemon=True, name="engine")
         self.settings = settings
-        self.razer, self.dynlight, self.razer_usb = razer, dynlight, razer_usb
+        self.razer, self.dynlight, self.razer_usb, self.openrgb = razer, dynlight, razer_usb, openrgb
         self.lock = threading.Lock()
         self.stop_evt = threading.Event()
         self.dirty = threading.Event()
@@ -136,6 +140,7 @@ class Engine(threading.Thread):
         self.smoothed = {}
         dynlight.enabled = settings["dynamic_lighting"]
         razer_usb.enabled = settings["usb_control"]
+        openrgb.enabled = settings["openrgb"]
 
     # settings ----------------------------------------------------------
     def update(self, **changes):
@@ -145,6 +150,8 @@ class Engine(threading.Thread):
             self.dynlight.enabled = bool(changes["dynamic_lighting"])
         if "usb_control" in changes:
             self.razer_usb.enabled = bool(changes["usb_control"])
+        if "openrgb" in changes:
+            self.openrgb.enabled = bool(changes["openrgb"])
         self.dirty.set()
 
     def update_profile(self, target, changes):
@@ -181,7 +188,7 @@ class Engine(threading.Thread):
 
     def current_devices(self):
         """Every device gets exactly one controller: Razer devices go through Synapse when it's
-        there, otherwise directly over USB; Dynamic Lighting covers whatever's left."""
+        there, otherwise directly over USB; then OpenRGB; Dynamic Lighting covers whatever's left."""
         usb = self.razer_usb
         # Synapse's SDK only reaches devices while the Synapse app runs; without it, prefer direct USB.
         sdk_usable = self.razer.connected and (usb.synapse_app or not usb.enabled or not usb.supports_present())
@@ -193,7 +200,16 @@ class Engine(threading.Thread):
             self.razer_usb.wanted = True
             devs = self.razer_usb.devices()
             skip_vendors, skip_products = set(), {(d.vendor_id, d.product_id) for d in devs}
-        devs += self.dynlight.devices(exclude_vendors=skip_vendors, exclude_products=skip_products)
+        razer_kinds = {d.kind for d in devs}
+        orgb = [d for d in self.openrgb.devices()
+                if "razer" not in f"{d.brand} {d.name}".lower()
+                or not (sdk_usable or usb.synapse_app or d.kind in razer_kinds)]
+        self.openrgb.set_driving(d.id for d in orgb)
+        devs += orgb
+        for d in self.dynlight.devices(exclude_vendors=skip_vendors, exclude_products=skip_products):
+            # OpenRGB works in the background, so it wins when both can see a device
+            if not any(o.kind == d.kind and d.brand.lower() in f"{o.brand} {o.name}".lower() for o in orgb):
+                devs.append(d)
         return {d.id: d for d in devs}
 
     # smoothing -----------------------------------------------------------

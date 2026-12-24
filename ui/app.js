@@ -19,7 +19,7 @@ const SWATCH = { "Static": "sw-static", "Breathing": "sw-breathing", "Duo Pulse"
   "Rainbow Wave": "sw-rainbow", "Gradient Wave": "sw-gradient", "Starlight": "sw-starlight", "Off": "sw-off" };
 const LAYER_NAMES = { static: "Static", wave: "Wave", spectrum: "Spectrum", starlight: "Starlight", fire: "Fire",
   colorwheel: "Color wheel", reactive: "Key press", ripple: "Ripple", audiometer: "Audio meter" };
-const KIND_ORDER = { mousepad: 0, keyboard: 1, other: 2, mouse: 3 };
+const KIND_ORDER = { mousepad: 0, keyboard: 1, mouse: 2, motherboard: 3, gpu: 4, ram: 5, cooler: 6, case: 7, strip: 8, other: 9 };
 
 /* ------------------------------------------------------------------ icons */
 const I = {
@@ -90,6 +90,9 @@ function paletteStyle(name) {
   return `background:linear-gradient(110deg,${p.join(",")})`;
 }
 
+/* "ASUS · Motherboard · OpenRGB" */
+const deviceLine = (d) => [d.brand, d.type, d.source].filter((x, i, a) => x && a.indexOf(x) === i).join(" · ");
+
 function statusChip(d) {
   if (!d.enabled) return '<span class="chip off">Off</span>';
   if (!d.available) return '<span class="chip warn">Paused</span>';
@@ -97,7 +100,7 @@ function statusChip(d) {
 }
 
 function signature() {
-  return JSON.stringify([S.devices.map((d) => [d.id, d.available, d.enabled, d.own]), S.sources, S.library, S.errors, S.settings]);
+  return JSON.stringify([S.devices.map((d) => [d.id, d.available, d.enabled, d.own, d.zones]), S.layout, S.sources, S.library, S.errors, S.settings]);
 }
 
 /* ------------------------------------------------------------------ shell */
@@ -164,16 +167,23 @@ function pageDevices() {
       <div class="body">
         <div class="row"><div class="name" title="${esc(d.name)}">${esc(d.name)}</div>
           <label class="switch"><input type="checkbox" data-act="enabled" data-arg="${esc(d.id)}" ${d.enabled ? "checked" : ""}><span></span></label></div>
-        <div class="meta">${esc(d.brand)} · ${esc(d.source)}</div>
+        <div class="meta">${esc(deviceLine(d))}</div>
         <div class="effect">${statusChip(d)}<span class="muted">${d.own ? esc(effectLabel(p.effect)) : "Following All devices"}</span></div>
       </div></div>`;
   }).join("");
-  return head("Overview", "Devices", "Everything Prismatic is lighting up") + hero + `<h2>Your devices</h2><div class="grid">${cards}</div>`;
+  return head("Overview", "Devices", "Everything Prismatic is lighting up") + hero + `<h2>Your devices</h2><div class="grid">${cards}</div>${moreDevices()}`;
+}
+
+function moreDevices() {
+  if (!S.settings.openrgb || source("OpenRGB").ok) return "";
+  return `<div class="notice info" style="margin-top:20px">${I.info}<div><b>Want your motherboard, RAM, graphics card or case fans here too?</b>
+    Start the free OpenRGB app with its SDK server on, and they appear automatically.
+    <button class="linkish" data-act="link" data-arg="openrgb">Get OpenRGB</button></div></div>`;
 }
 
 function emptyDevices() {
   return `<div class="empty">${I.devices}<div class="t">No lighting devices found yet</div>
-    <p>Prismatic controls Razer devices through Razer Synapse, and devices from other brands through Windows Dynamic Lighting.
+    <p>Prismatic controls Razer devices through Razer Synapse or USB, and everything else through OpenRGB and Windows Dynamic Lighting.
     Check that your devices are plugged in, and see Settings for each source's status.</p>
     <button class="btn" data-act="nav" data-arg="settings">${I.settings}Open settings</button></div>`;
 }
@@ -196,10 +206,13 @@ function pageLighting() {
     notices += `<div class="notice">${I.info}<div><b>Paused while Prismatic is in the background.</b> Windows only lets the app in front control Dynamic Lighting devices, so this device follows Prismatic while its window is active.</div></div>`;
   }
   if (!d && S.devices.some((x) => x.source === "Windows Dynamic Lighting")) {
-    notices += `<div class="notice info">${I.info}<div>Devices using Windows Dynamic Lighting follow Prismatic while its window is in front. Razer devices work in the background through Synapse.</div></div>`;
+    notices += `<div class="notice info">${I.info}<div>Devices using Windows Dynamic Lighting follow Prismatic while its window is in front. Your other devices keep working in the background.</div></div>`;
+  }
+  if (d && d.zones.length && !d.leds) {
+    notices += `<div class="notice info">${I.info}<div>Nothing lights up here until you set how many LEDs are connected. See <b>LED headers</b> on the right.</div></div>`;
   }
   const title = d ? d.name : "All devices";
-  const sub = d ? `${esc(d.brand)} · ${esc(d.source)} · ${d.leds} LEDs` : `Applies to every device that isn't using its own effect`;
+  const sub = d ? `${esc(deviceLine(d))} · ${d.leds} LEDs` : `Applies to every device that isn't using its own effect`;
   const fx = effectGrid(target, p, locked);
   return head(d ? "Device lighting" : "Lighting", title, sub, "", true) + notices + `<div class="lighting">
     <div>
@@ -269,6 +282,11 @@ function customizePanel(target, d, p, locked) {
   if (p.effect !== "Off") {
     html += `<div class="sect${dim}"><h2>Adjust</h2>${slider("brightness", "Brightness", p.brightness, 0, 100, "%")}
       ${hasSpeed ? slider("speed", "Speed", p.speed, 1, 10, "") : ""}</div>`;
+  }
+  if (d && d.zones.length) {
+    html += `<div class="sect"><h2>LED headers</h2>${d.zones.map((z) => `<div class="zone"><div class="name" title="${esc(z.name)}">${esc(z.name)}</div>
+      <input type="number" min="${z.min}" max="${z.max}" value="${z.count}" data-zone="${z.index}" aria-label="LEDs on ${esc(z.name)}"><span>LEDs</span></div>`).join("")}
+      <div class="hint">Headers can't report what's plugged in. Enter how many LEDs each fan or strip chain has; too many is harmless, too few leaves some dark.</div></div>`;
   }
   return html + "</div>";
 }
@@ -519,6 +537,7 @@ function openButtonEditor(triggerId) {
 
 function pageSettings() {
   const st = S.settings;
+  const orgb = source("OpenRGB");
   const razer = source("Razer Chroma"), usb = source("Razer direct USB"), dl = source("Windows Dynamic Lighting");
   return head("Preferences", "Settings", "") + `<div class="settings">
     <div><h2>General</h2><div class="panel">
@@ -534,6 +553,11 @@ function pageSettings() {
       ${settingRow(I.chip, `Razer direct USB <span class="dot ${sourceKind(usb)}" style="display:inline-block;margin-left:6px"></span>`,
         `${esc(usb.status)}. When Synapse isn't installed or running, Prismatic controls supported Razer devices itself (BlackWidow V4 Pro, DeathAdder V2, Firefly V2) — in the background too. It steps aside while Synapse is running so the two don't fight.`,
         "usb_control", st.usb_control)}
+      ${settingRow(I.chip, `OpenRGB <span class="dot ${sourceKind(orgb)}" style="display:inline-block;margin-left:6px"></span>`,
+        `${esc(orgb.status)}. Adds your motherboard, RAM, graphics card, cooler, case fans, LED strips and many more devices, in the background too.
+        It needs the free OpenRGB app running with its SDK server started. <button class="linkish" data-act="link" data-arg="openrgb">Get OpenRGB</button>
+        ${(orgb.skipped || []).length ? `<br>Can't be controlled live: ${esc(orgb.skipped.join(", "))}.` : ""}`,
+        "openrgb", st.openrgb)}
       ${settingRow(I.windows, `Windows Dynamic Lighting <span class="dot ${sourceKind(dl)}" style="display:inline-block;margin-left:6px"></span>`,
         `${esc(dl.status)}. Controls devices from Logitech, Corsair, SteelSeries, HyperX, ASUS and more that support Windows 11 Dynamic Lighting. Windows only lets the app in front control these, so they follow Prismatic while its window is active.`,
         "dynamic_lighting", st.dynamic_lighting)}
@@ -548,9 +572,9 @@ function pageSettings() {
 function pageAbout() {
   return `<div class="about"><div class="panel hero-a">${LOGO("a")}<div>
       <div class="eyebrow">Version ${esc(S.version)}</div><h1>Prismatic</h1>
-      <div class="sub">A lightweight lighting app for gaming keyboards, mice and mousepads.</div></div></div>
+      <div class="sub">A lightweight lighting app for your keyboard, mouse and the rest of your PC.</div></div></div>
     <div class="panel pad" style="margin-top:16px">
-      <p style="margin-top:0">Prismatic controls Razer devices through Razer Synapse's Chroma SDK, and devices from other brands through Windows Dynamic Lighting.
+      <p style="margin-top:0">Prismatic controls Razer devices through Razer Synapse's Chroma SDK, and other devices through OpenRGB and Windows Dynamic Lighting.
       It can also play effects exported from Synapse 3's Chroma Studio, remapped to fit whatever devices you own.</p>
       <div class="links">
         <button class="btn" data-act="link" data-arg="repo">${I.github}GitHub</button>
@@ -625,6 +649,9 @@ function onChange(e) {
     });
   }
   if (el.type === "range") { dragging = false; refresh(true); }
+  if (el.dataset.zone !== undefined) {
+    act(api().set_zone_size(route.target, Number(el.dataset.zone), Number(el.value) || 0), false);
+  }
 }
 
 let sliderTimer = null;
@@ -696,6 +723,7 @@ function drawPreview(canvas, ids, frame) {
     const cols = frame[id] || "";
     const col = (n) => (cols ? hexAt(cols, n) : [0, 0, 0]);
     const [fx, fy, fw, fh] = l.frame;
+    const dotSize = Math.max(0.06, Math.min(0.3, fw / l.dots.length * 0.6)); // long strips get smaller dots
     // soft glow behind the device
     ctx.globalCompositeOperation = "lighter";
     l.dots.forEach((d, n) => {
@@ -748,7 +776,7 @@ function drawPreview(canvas, ids, frame) {
       } else if (d[1] === "glow") {
         // drawn as the halo above
       } else {
-        const rad = (d[1] === "logo" ? 0.5 : d[1] === "seg" ? 0.22 : 0.3) * s;
+        const rad = (d[1] === "logo" ? 0.5 : d[1] === "seg" ? 0.22 : dotSize) * s;
         ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2);
         ctx.fillStyle = lit ? `rgb(${r},${g},${b})` : "#1a212c";
         ctx.shadowColor = lit ? `rgba(${r},${g},${b},.9)` : "transparent";
@@ -768,12 +796,13 @@ async function refresh(force = false) {
   try {
     const next = await api().get_state();
     const before = lastSig;
-    const ids = (S ? S.devices.map((d) => d.id).join() : "");
+    const layout = S ? S.layout : "";
     S = next;
     lastSig = signature();
-    if (S.devices.map((d) => d.id).join() !== ids) await loadLayout();
+    if (S.layout !== layout) await loadLayout();
     if (S.library.join() !== LIB.map((l) => l.name).join()) await loadLibrary();
-    if (!dragging && (force || lastSig !== before)) renderPage();
+    const typing = document.activeElement && document.activeElement.dataset.zone !== undefined;
+    if (!dragging && !typing && (force || lastSig !== before)) renderPage();
   } catch (e) { /* window closing */ }
 }
 
